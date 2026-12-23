@@ -20,7 +20,7 @@
     }
     .hud {
       display: flex;
-      gap: 12px;
+      gap: 14px;
       font-weight: 700;
       font-size: 16px;
     }
@@ -29,7 +29,7 @@
       height: min(94vw, 520px);
       border-radius: 14px;
       background: #1d4ed8;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
     }
     .controls {
       display: flex;
@@ -39,7 +39,7 @@
     button {
       flex: 1;
       padding: 14px 10px;
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 700;
       border: 0;
       border-radius: 12px;
@@ -55,6 +55,17 @@
       background: #22c55e;
       color: #052e16;
     }
+    #restartBtn {
+      display: none;
+      background: #f97316;
+      color: #ffffff;
+    }
+    .status {
+      min-height: 20px;
+      font-size: 14px;
+      color: #bae6fd;
+      text-align: center;
+    }
   </style>
 </head>
 <body>
@@ -65,29 +76,34 @@
   </div>
 
   <canvas id="game" width="550" height="550"></canvas>
+  <div id="status" class="status">Tap Ice Path to connect spawn to Keep, then place Penguin Towers.</div>
 
   <div class="controls">
     <button id="toolPath" class="active">Ice Path (2)</button>
     <button id="toolTower">Penguin Tower (5)</button>
     <button id="startWave">Send Wave</button>
+    <button id="restartBtn">Restart</button>
   </div>
 
   <script>
     const COLS = 11, ROWS = 11, TILE = 50;
+    const MID = 5;
     const canvas = document.getElementById('game');
     const ctx = canvas.getContext('2d');
 
     const hpEl = document.getElementById('hp');
     const goldEl = document.getElementById('gold');
     const waveEl = document.getElementById('wave');
+    const statusEl = document.getElementById('status');
 
-    // 0=water, 1=path, 2=keep, 3=tower, 4=spawn
-    const grid = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
-    const mid = 5;
-    grid[mid][mid] = 2;       // Keep in center
-    grid[mid][0] = 4;         // Spawn flag on left
-    grid[mid][1] = 1;         // Starting path
+    const toolPathBtn = document.getElementById('toolPath');
+    const toolTowerBtn = document.getElementById('toolTower');
+    const startWaveBtn = document.getElementById('startWave');
+    const restartBtn = document.getElementById('restartBtn');
 
+    // 0 = water, 1 = ice path, 2 = keep, 3 = tower, 4 = spawn
+    let grid = [];
+    let towerCooldowns = {};
     let tool = 'path';
     let hp = 10, gold = 12, wave = 0;
     let enemies = [];
@@ -95,26 +111,47 @@
     let spawning = 0;
     let spawnTimer = 0;
 
-    const toolPathBtn = document.getElementById('toolPath');
-    const toolTowerBtn = document.getElementById('toolTower');
-    const startWaveBtn = document.getElementById('startWave');
+    function initGame() {
+      grid = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+      towerCooldowns = {};
+      grid[MID][MID] = 2;
+      grid[MID][0] = 4;
+      grid[MID][1] = 1;
+
+      tool = 'path';
+      hp = 10;
+      gold = 12;
+      wave = 0;
+      enemies = [];
+      shots = [];
+      spawning = 0;
+      spawnTimer = 0;
+
+      restartBtn.style.display = 'none';
+      startWaveBtn.style.display = '';
+      statusEl.textContent = 'Tap Ice Path to connect spawn to Keep, then place Penguin Towers.';
+      syncButtons();
+      updateHud();
+    }
 
     toolPathBtn.onclick = () => { tool = 'path'; syncButtons(); };
     toolTowerBtn.onclick = () => { tool = 'tower'; syncButtons(); };
+    restartBtn.onclick = initGame;
+
     function syncButtons() {
       toolPathBtn.classList.toggle('active', tool === 'path');
       toolTowerBtn.classList.toggle('active', tool === 'tower');
     }
 
     function neighbors(r, c) {
-      return [[1,0],[-1,0],[0,1],[0,-1]]
-        .map(([dr,dc]) => [r+dr, c+dc])
-        .filter(([nr,nc]) => nr>=0 && nr<ROWS && nc>=0 && nc<COLS);
+      return [[1, 0], [-1, 0], [0, 1], [0, -1]]
+        .map(([dr, dc]) => [r + dr, c + dc])
+        .filter(([nr, nc]) => nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS);
     }
 
     function findPath() {
-      const queue = [[mid, 0]];
-      const visited = new Set([`${mid},0`]);
+      const queue = [[MID, 0]];
+      const visited = new Set([`${MID},0`]);
       const parent = new Map();
 
       while (queue.length) {
@@ -144,36 +181,41 @@
     }
 
     canvas.addEventListener('pointerdown', (e) => {
+      if (hp <= 0) return;
       const rect = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
-      const c = Math.floor(((e.clientX - rect.left) * scaleX) / TILE);
-      const r = Math.floor(((e.clientY - rect.top) * scaleY) / TILE);
+      const c = Math.floor(((e.clientX - rect.left) * (canvas.width / rect.width)) / TILE);
+      const r = Math.floor(((e.clientY - rect.top) * (canvas.height / rect.height)) / TILE);
       if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
 
       if (tool === 'path' && grid[r][c] === 0 && gold >= 2) {
-        const touchesPath = neighbors(r, c).some(([nr, nc]) => [1,2,4].includes(grid[nr][nc]));
+        const touchesPath = neighbors(r, c).some(([nr, nc]) => [1, 2, 4].includes(grid[nr][nc]));
         if (touchesPath) {
           grid[r][c] = 1;
           gold -= 2;
+          statusEl.textContent = 'Ice path extended.';
+        } else {
+          statusEl.textContent = 'Place Ice Path next to an existing path, spawn, or Keep.';
         }
       } else if (tool === 'tower' && grid[r][c] === 0 && gold >= 5) {
         grid[r][c] = 3;
+        towerCooldowns[`${r},${c}`] = 0;
         gold -= 5;
+        statusEl.textContent = 'Penguin Tower deployed.';
       }
       updateHud();
     });
 
     startWaveBtn.onclick = () => {
-      if (spawning > 0 || enemies.length > 0) return;
+      if (hp <= 0 || spawning > 0 || enemies.length > 0) return;
       const path = findPath();
       if (!path) {
-        alert('Connect the Ice Path from the left spawn to the red Keep first!');
+        statusEl.textContent = 'Connect the Ice Path from the orange spawn to the red Keep first.';
         return;
       }
       wave++;
       spawning = 4 + wave * 2;
       spawnTimer = 0;
+      statusEl.textContent = `Wave ${wave} incoming!`;
       updateHud();
     };
 
@@ -181,6 +223,11 @@
       hpEl.textContent = hp;
       goldEl.textContent = gold;
       waveEl.textContent = wave;
+      if (hp <= 0) {
+        restartBtn.style.display = '';
+        startWaveBtn.style.display = 'none';
+        statusEl.textContent = `Keep fell on Wave ${wave}. Tap Restart to try again.`;
+      }
     }
 
     let last = performance.now();
@@ -188,62 +235,127 @@
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
 
-      // Spawn enemies
-      if (spawning > 0) {
-        spawnTimer -= dt;
-        if (spawnTimer <= 0) {
-          const path = findPath();
-          if (path) {
-            enemies.push({
-              path,
-              idx: 0,
-              x: path[0].c * TILE + TILE / 2,
-              y: path[0].r * TILE + TILE / 2,
-              hp: 20 + wave * 8,
-              speed: 55 + wave * 4
-            });
-            spawning--;
-            spawnTimer = 0.85;
-          }
-        }
-      }
-
-      // Move enemies
-      for (let i = enemies.length - 1; i >= 0; i--) {
-        const en = enemies[i];
-        const target = en.path[Math.min(en.idx + 1, en.path.length - 1)];
-        const tx = target.c * TILE + TILE / 2;
-        const ty = target.r * TILE + TILE / 2;
-        const dx = tx - en.x, dy = ty - en.y;
-        const dist = Math.hypot(dx, dy);
-
-        if (dist < 4) {
-          en.idx++;
-          if (en.idx >= en.path.length - 1) {
-            hp = Math.max(0, hp - 1);
-            enemies.splice(i, 1);
-            updateHud();
-            continue;
-          }
-        } else {
-          en.x += (dx / dist) * en.speed * dt;
-          en.y += (dy / dist) * en.speed * dt;
-        }
-      }
-
-      // Towers shoot
-      for (let r = 0; r < ROWS; r++) {
-        for (let c = 0; c < COLS; c++) {
-          if (grid[r][c] !== 3) continue;
-          const tx = c * TILE + TILE / 2;
-          const ty = r * TILE + TILE / 2;
-          const tower = grid[`${r},${c}`] || (grid[`${r},${c}`] = { cd: 0 });
-          tower.cd -= dt;
-          if (tower.cd <= 0) {
-            const target = enemies.find(en => Math.hypot(en.x - tx, en.y - ty) <= TILE * 2.6);
-            if (target) {
-              shots.push({ x: tx, y: ty, target, speed: 340 });
-              tower.cd = 0.7;
+      if (hp > 0) {
+        if (spawning > 0) {
+          spawnTimer -= dt;
+          if (spawnTimer <= 0) {
+            const path = findPath();
+            if (path) {
+              enemies.push({
+                path,
+                idx: 0,
+                x: path[0].c * TILE + TILE / 2,
+                y: path[0].r * TILE + TILE / 2,
+                hp: 20 + wave * 8,
+                maxHp: 20 + wave * 8,
+                speed: 55 + wave * 4
+              });
+              spawning--;
+              spawnTimer = 0.85;
             }
           }
         }
+
+        for (let i = enemies.length - 1; i >= 0; i--) {
+          const en = enemies[i];
+          const target = en.path[Math.min(en.idx + 1, en.path.length - 1)];
+          const tx = target.c * TILE + TILE / 2;
+          const ty = target.r * TILE + TILE / 2;
+          const dx = tx - en.x, dy = ty - en.y;
+          const dist = Math.hypot(dx, dy);
+
+          if (dist < 4) {
+            en.idx++;
+            if (en.idx >= en.path.length - 1) {
+              hp = Math.max(0, hp - 1);
+              enemies.splice(i, 1);
+              updateHud();
+            }
+          } else {
+            en.x += (dx / dist) * en.speed * dt;
+            en.y += (dy / dist) * en.speed * dt;
+          }
+        }
+
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            if (grid[r][c] !== 3) continue;
+            const key = `${r},${c}`;
+            const tx = c * TILE + TILE / 2;
+            const ty = r * TILE + TILE / 2;
+            towerCooldowns[key] = (towerCooldowns[key] || 0) - dt;
+            if (towerCooldowns[key] <= 0) {
+              const target = enemies.find((en) => en.hp > 0 && Math.hypot(en.x - tx, en.y - ty) <= TILE * 2.7);
+              if (target) {
+                shots.push({ x: tx, y: ty, target, speed: 360 });
+                towerCooldowns[key] = 0.65;
+              }
+            }
+          }
+        }
+
+        for (let i = shots.length - 1; i >= 0; i--) {
+          const s = shots[i];
+          const idx = enemies.indexOf(s.target);
+          if (idx === -1) {
+            shots.splice(i, 1);
+            continue;
+          }
+          const dx = s.target.x - s.x, dy = s.target.y - s.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 10) {
+            s.target.hp -= 14;
+            shots.splice(i, 1);
+            if (s.target.hp <= 0) {
+              enemies.splice(idx, 1);
+              gold += 2;
+              updateHud();
+            }
+          } else {
+            s.x += (dx / dist) * s.speed * dt;
+            s.y += (dy / dist) * s.speed * dt;
+          }
+        }
+      }
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const v = grid[r][c];
+          ctx.fillStyle = v === 1 ? '#e2e8f0' : v === 2 ? '#ef4444' : v === 4 ? '#f59e0b' : '#1d4ed8';
+          ctx.fillRect(c * TILE + 1, r * TILE + 1, TILE - 2, TILE - 2);
+          if (v === 3) {
+            const cx = c * TILE + TILE / 2, cy = r * TILE + TILE / 2;
+            ctx.fillStyle = '#0f172a';
+            ctx.beginPath(); ctx.arc(cx, cy, 17, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#f8fafc';
+            ctx.beginPath(); ctx.ellipse(cx + 3, cy + 2, 9, 12, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#fb923c';
+            ctx.fillRect(cx + 8, cy - 3, 9, 6);
+          }
+        }
+      }
+
+      for (const en of enemies) {
+        ctx.fillStyle = '#a855f7';
+        ctx.beginPath(); ctx.arc(en.x, en.y, 11, 0, Math.PI * 2); ctx.fill();
+        const ratio = Math.max(0, en.hp / en.maxHp);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(en.x - 12, en.y - 18, 24, 4);
+        ctx.fillStyle = '#4ade80';
+        ctx.fillRect(en.x - 12, en.y - 18, 24 * ratio, 4);
+      }
+
+      ctx.fillStyle = '#fde047';
+      for (const s of shots) {
+        ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, Math.PI * 2); ctx.fill();
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    initGame();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
