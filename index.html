@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Isle of Penguins</title>
+  <style>
+    * { box-sizing: border-box; touch-action: manipulation; }
+    body {
+      margin: 0;
+      background: #0b192c;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100dvh;
+      padding: 12px;
+      gap: 10px;
+    }
+    .hud {
+      display: flex;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 16px;
+    }
+    canvas {
+      width: min(94vw, 520px);
+      height: min(94vw, 520px);
+      border-radius: 14px;
+      background: #1d4ed8;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+    }
+    .controls {
+      display: flex;
+      gap: 10px;
+      width: min(94vw, 520px);
+    }
+    button {
+      flex: 1;
+      padding: 14px 10px;
+      font-size: 16px;
+      font-weight: 700;
+      border: 0;
+      border-radius: 12px;
+      cursor: pointer;
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+    button.active {
+      outline: 3px solid #38bdf8;
+      background: #ffffff;
+    }
+    #startWave {
+      background: #22c55e;
+      color: #052e16;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div>Keep HP: <span id="hp">10</span></div>
+    <div>Fish: <span id="gold">12</span></div>
+    <div>Wave: <span id="wave">0</span></div>
+  </div>
+
+  <canvas id="game" width="550" height="550"></canvas>
+
+  <div class="controls">
+    <button id="toolPath" class="active">Ice Path (2)</button>
+    <button id="toolTower">Penguin Tower (5)</button>
+    <button id="startWave">Send Wave</button>
+  </div>
+
+  <script>
+    const COLS = 11, ROWS = 11, TILE = 50;
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    const hpEl = document.getElementById('hp');
+    const goldEl = document.getElementById('gold');
+    const waveEl = document.getElementById('wave');
+
+    // 0=water, 1=path, 2=keep, 3=tower, 4=spawn
+    const grid = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+    const mid = 5;
+    grid[mid][mid] = 2;       // Keep in center
+    grid[mid][0] = 4;         // Spawn flag on left
+    grid[mid][1] = 1;         // Starting path
+
+    let tool = 'path';
+    let hp = 10, gold = 12, wave = 0;
+    let enemies = [];
+    let shots = [];
+    let spawning = 0;
+    let spawnTimer = 0;
+
+    const toolPathBtn = document.getElementById('toolPath');
+    const toolTowerBtn = document.getElementById('toolTower');
+    const startWaveBtn = document.getElementById('startWave');
+
+    toolPathBtn.onclick = () => { tool = 'path'; syncButtons(); };
+    toolTowerBtn.onclick = () => { tool = 'tower'; syncButtons(); };
+    function syncButtons() {
+      toolPathBtn.classList.toggle('active', tool === 'path');
+      toolTowerBtn.classList.toggle('active', tool === 'tower');
+    }
+
+    function neighbors(r, c) {
+      return [[1,0],[-1,0],[0,1],[0,-1]]
+        .map(([dr,dc]) => [r+dr, c+dc])
+        .filter(([nr,nc]) => nr>=0 && nr<ROWS && nc>=0 && nc<COLS);
+    }
+
+    function findPath() {
+      const queue = [[mid, 0]];
+      const visited = new Set([`${mid},0`]);
+      const parent = new Map();
+
+      while (queue.length) {
+        const [r, c] = queue.shift();
+        if (grid[r][c] === 2) {
+          const path = [];
+          let cur = `${r},${c}`;
+          while (cur) {
+            const [pr, pc] = cur.split(',').map(Number);
+            path.push({ r: pr, c: pc });
+            cur = parent.get(cur);
+          }
+          return path.reverse();
+        }
+        for (const [nr, nc] of neighbors(r, c)) {
+          const key = `${nr},${nc}`;
+          if (visited.has(key)) continue;
+          const v = grid[nr][nc];
+          if (v === 1 || v === 2 || v === 4) {
+            visited.add(key);
+            parent.set(key, `${r},${c}`);
+            queue.push([nr, nc]);
+          }
+        }
+      }
+      return null;
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const c = Math.floor(((e.clientX - rect.left) * scaleX) / TILE);
+      const r = Math.floor(((e.clientY - rect.top) * scaleY) / TILE);
+      if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+
+      if (tool === 'path' && grid[r][c] === 0 && gold >= 2) {
+        const touchesPath = neighbors(r, c).some(([nr, nc]) => [1,2,4].includes(grid[nr][nc]));
+        if (touchesPath) {
+          grid[r][c] = 1;
+          gold -= 2;
+        }
+      } else if (tool === 'tower' && grid[r][c] === 0 && gold >= 5) {
+        grid[r][c] = 3;
+        gold -= 5;
+      }
+      updateHud();
+    });
+
+    startWaveBtn.onclick = () => {
+      if (spawning > 0 || enemies.length > 0) return;
+      const path = findPath();
+      if (!path) {
+        alert('Connect the Ice Path from the left spawn to the red Keep first!');
+        return;
+      }
+      wave++;
+      spawning = 4 + wave * 2;
+      spawnTimer = 0;
+      updateHud();
+    };
+
+    function updateHud() {
+      hpEl.textContent = hp;
+      goldEl.textContent = gold;
+      waveEl.textContent = wave;
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      // Spawn enemies
+      if (spawning > 0) {
+        spawnTimer -= dt;
+        if (spawnTimer <= 0) {
+          const path = findPath();
+          if (path) {
+            enemies.push({
+              path,
+              idx: 0,
+              x: path[0].c * TILE + TILE / 2,
+              y: path[0].r * TILE + TILE / 2,
+              hp: 20 + wave * 8,
+              speed: 55 + wave * 4
+            });
+            spawning--;
+            spawnTimer = 0.85;
+          }
+        }
+      }
+
+      // Move enemies
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const en = enemies[i];
+        const target = en.path[Math.min(en.idx + 1, en.path.length - 1)];
+        const tx = target.c * TILE + TILE / 2;
+        const ty = target.r * TILE + TILE / 2;
+        const dx = tx - en.x, dy = ty - en.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist < 4) {
+          en.idx++;
+          if (en.idx >= en.path.length - 1) {
+            hp = Math.max(0, hp - 1);
+            enemies.splice(i, 1);
+            updateHud();
+            continue;
+          }
+        } else {
+          en.x += (dx / dist) * en.speed * dt;
+          en.y += (dy / dist) * en.speed * dt;
+        }
+      }
+
+      // Towers shoot
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          if (grid[r][c] !== 3) continue;
+          const tx = c * TILE + TILE / 2;
+          const ty = r * TILE + TILE / 2;
+          const tower = grid[`${r},${c}`] || (grid[`${r},${c}`] = { cd: 0 });
+          tower.cd -= dt;
+          if (tower.cd <= 0) {
+            const target = enemies.find(en => Math.hypot(en.x - tx, en.y - ty) <= TILE * 2.6);
+            if (target) {
+              shots.push({ x: tx, y: ty, target, speed: 340 });
+              tower.cd = 0.7;
+            }
+          }
+        }
