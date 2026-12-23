@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Isle of Penguins</title>
+  <title>Isle of Penguins 3D</title>
   <style>
     * { box-sizing: border-box; touch-action: manipulation; }
     body {
       margin: 0;
-      background: #0b192c;
+      background: radial-gradient(circle at top, #13315c, #07111f 75%);
       color: #f8fafc;
       font-family: system-ui, -apple-system, sans-serif;
       display: flex;
@@ -20,49 +20,90 @@
     }
     .hud {
       display: flex;
-      gap: 14px;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
       font-weight: 700;
-      font-size: 16px;
+      font-size: 15px;
+      background: rgba(15, 23, 42, 0.75);
+      padding: 8px 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    .stage-wrap {
+      perspective: 950px;
+      width: min(94vw, 560px);
+      display: flex;
+      justify-content: center;
     }
     canvas {
-      width: min(94vw, 520px);
-      height: min(94vw, 520px);
-      border-radius: 14px;
-      background: #1d4ed8;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 16px;
+      background: #0f294a;
+      box-shadow: 0 24px 50px rgba(0, 0, 0, 0.65);
+      transform: rotateX(14deg);
+      transform-origin: center bottom;
+      cursor: pointer;
     }
     .controls {
-      display: flex;
-      gap: 10px;
-      width: min(94vw, 520px);
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      width: min(94vw, 560px);
+    }
+    @media (min-width: 520px) {
+      .controls { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     }
     button {
-      flex: 1;
-      padding: 14px 10px;
-      font-size: 15px;
+      padding: 10px 8px;
+      font-size: 13px;
       font-weight: 700;
       border: 0;
       border-radius: 12px;
       cursor: pointer;
       background: #e2e8f0;
       color: #0f172a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      line-height: 1.15;
+    }
+    button span.sub {
+      font-size: 11px;
+      font-weight: 600;
+      opacity: 0.8;
     }
     button.active {
       outline: 3px solid #38bdf8;
       background: #ffffff;
+      transform: translateY(-1px);
+    }
+    #toolRemove.active {
+      outline-color: #fb7185;
+      background: #ffe4e6;
+      color: #881337;
+    }
+    #toolUpgrade.active {
+      outline-color: #facc15;
+      background: #fef9c3;
+      color: #713f12;
     }
     #startWave {
       background: #22c55e;
       color: #052e16;
+      justify-content: center;
     }
     #restartBtn {
       display: none;
       background: #f97316;
       color: #ffffff;
+      justify-content: center;
     }
     .status {
-      min-height: 20px;
-      font-size: 14px;
+      min-height: 22px;
+      font-size: 13px;
       color: #bae6fd;
       text-align: center;
     }
@@ -70,42 +111,78 @@
 </head>
 <body>
   <div class="hud">
-    <div>Keep HP: <span id="hp">10</span></div>
-    <div>Fish: <span id="gold">12</span></div>
+    <div>Keep HP: <span id="hp">15</span></div>
+    <div>Fish: <span id="gold">25</span></div>
     <div>Wave: <span id="wave">0</span></div>
+    <div>Score: <span id="score">0</span></div>
   </div>
 
-  <canvas id="game" width="550" height="550"></canvas>
-  <div id="status" class="status">Tap Ice Path to connect spawn to Keep, then place Penguin Towers.</div>
+  <div class="stage-wrap">
+    <canvas id="game" width="605" height="605"></canvas>
+  </div>
+
+  <div id="status" class="status">
+    Extend Ice Path to the Keep, place Penguin Towers anywhere, or tap Remove to refund.
+  </div>
 
   <div class="controls">
-    <button id="toolPath" class="active">Ice Path (2)</button>
-    <button id="toolTower">Penguin Tower (5)</button>
-    <button id="startWave">Send Wave</button>
-    <button id="restartBtn">Restart</button>
+    <button id="toolPath" class="active">
+      Ice Path
+      <span class="sub">Cost: 2 Fish</span>
+    </button>
+    <button id="toolTower">
+      Penguin Tower
+      <span class="sub">Cost: 6 Fish</span>
+    </button>
+    <button id="toolUpgrade">
+      Upgrade Tower
+      <span class="sub">Cost: 5 Fish</span>
+    </button>
+    <button id="toolRemove">
+      Remove Tile
+      <span class="sub">Refunds Fish</span>
+    </button>
+    <button id="startWave">
+      Send Wave
+      <span class="sub">Start battle</span>
+    </button>
+    <button id="restartBtn">
+      Restart
+      <span class="sub">Play again</span>
+    </button>
   </div>
 
   <script>
-    const COLS = 11, ROWS = 11, TILE = 50;
+    const COLS = 11, ROWS = 11, TILE = 55;
     const MID = 5;
+    const PATH_COST = 2;
+    const TOWER_COST = 6;
+    const UPGRADE_COST = 5;
+
     const canvas = document.getElementById('game');
     const ctx = canvas.getContext('2d');
 
     const hpEl = document.getElementById('hp');
     const goldEl = document.getElementById('gold');
     const waveEl = document.getElementById('wave');
+    const scoreEl = document.getElementById('score');
     const statusEl = document.getElementById('status');
 
-    const toolPathBtn = document.getElementById('toolPath');
-    const toolTowerBtn = document.getElementById('toolTower');
+    const toolButtons = {
+      path: document.getElementById('toolPath'),
+      tower: document.getElementById('toolTower'),
+      upgrade: document.getElementById('toolUpgrade'),
+      remove: document.getElementById('toolRemove')
+    };
     const startWaveBtn = document.getElementById('startWave');
     const restartBtn = document.getElementById('restartBtn');
 
     // 0 = water, 1 = ice path, 2 = keep, 3 = tower, 4 = spawn
     let grid = [];
-    let towerCooldowns = {};
+    let towerData = {}; // "r,c" -> { cd, level, dmg, range, rate }
     let tool = 'path';
-    let hp = 10, gold = 12, wave = 0;
+    let hoverCell = null;
+    let hp = 15, gold = 25, wave = 0, score = 0;
     let enemies = [];
     let shots = [];
     let spawning = 0;
@@ -113,15 +190,16 @@
 
     function initGame() {
       grid = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
-      towerCooldowns = {};
+      towerData = {};
       grid[MID][MID] = 2;
       grid[MID][0] = 4;
       grid[MID][1] = 1;
 
       tool = 'path';
-      hp = 10;
-      gold = 12;
+      hp = 15;
+      gold = 25;
       wave = 0;
+      score = 0;
       enemies = [];
       shots = [];
       spawning = 0;
@@ -129,18 +207,23 @@
 
       restartBtn.style.display = 'none';
       startWaveBtn.style.display = '';
-      statusEl.textContent = 'Tap Ice Path to connect spawn to Keep, then place Penguin Towers.';
+      statusEl.textContent = 'Costs are in Fish (not counts). Build Ice Paths, place towers anywhere, or refund tiles.';
       syncButtons();
       updateHud();
     }
 
-    toolPathBtn.onclick = () => { tool = 'path'; syncButtons(); };
-    toolTowerBtn.onclick = () => { tool = 'tower'; syncButtons(); };
+    for (const [name, btn] of Object.entries(toolButtons)) {
+      btn.onclick = () => {
+        tool = name;
+        syncButtons();
+      };
+    }
     restartBtn.onclick = initGame;
 
     function syncButtons() {
-      toolPathBtn.classList.toggle('active', tool === 'path');
-      toolTowerBtn.classList.toggle('active', tool === 'tower');
+      for (const [name, btn] of Object.entries(toolButtons)) {
+        btn.classList.toggle('active', tool === name);
+      }
     }
 
     function neighbors(r, c) {
@@ -180,27 +263,82 @@
       return null;
     }
 
-    canvas.addEventListener('pointerdown', (e) => {
-      if (hp <= 0) return;
+    function getCellFromEvent(e) {
       const rect = canvas.getBoundingClientRect();
       const c = Math.floor(((e.clientX - rect.left) * (canvas.width / rect.width)) / TILE);
       const r = Math.floor(((e.clientY - rect.top) * (canvas.height / rect.height)) / TILE);
-      if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+      if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return null;
+      return { r, c };
+    }
 
-      if (tool === 'path' && grid[r][c] === 0 && gold >= 2) {
-        const touchesPath = neighbors(r, c).some(([nr, nc]) => [1, 2, 4].includes(grid[nr][nc]));
-        if (touchesPath) {
-          grid[r][c] = 1;
-          gold -= 2;
-          statusEl.textContent = 'Ice path extended.';
+    canvas.addEventListener('pointermove', (e) => {
+      hoverCell = getCellFromEvent(e);
+    });
+    canvas.addEventListener('pointerleave', () => {
+      hoverCell = null;
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const cell = getCellFromEvent(e);
+      if (!cell || hp <= 0) return;
+      hoverCell = cell;
+      const { r, c } = cell;
+      const key = `${r},${c}`;
+      const v = grid[r][c];
+
+      if (tool === 'remove') {
+        if (v === 3) {
+          const lvl = towerData[key]?.level || 1;
+          const refund = TOWER_COST + (lvl - 1) * 3;
+          grid[r][c] = 0;
+          delete towerData[key];
+          gold += refund;
+          statusEl.textContent = `Removed Penguin Tower (refunded ${refund} Fish).`;
+        } else if (v === 1 && !(r === MID && c === 1)) {
+          grid[r][c] = 0;
+          gold += PATH_COST;
+          statusEl.textContent = `Removed Ice Path (refunded ${PATH_COST} Fish).`;
         } else {
-          statusEl.textContent = 'Place Ice Path next to an existing path, spawn, or Keep.';
+          statusEl.textContent = 'Can only refund Penguin Towers or placed Ice Paths.';
         }
-      } else if (tool === 'tower' && grid[r][c] === 0 && gold >= 5) {
-        grid[r][c] = 3;
-        towerCooldowns[`${r},${c}`] = 0;
-        gold -= 5;
-        statusEl.textContent = 'Penguin Tower deployed.';
+      } else if (tool === 'upgrade') {
+        if (v === 3 && gold >= UPGRADE_COST) {
+          const t = towerData[key];
+          t.level += 1;
+          t.dmg += 14;
+          t.range += 22;
+          t.rate = Math.max(0.22, t.rate * 0.85);
+          gold -= UPGRADE_COST;
+          statusEl.textContent = `Upgraded tower to Lv.${t.level}!`;
+        } else if (v !== 3) {
+          statusEl.textContent = 'Tap a Penguin Tower to upgrade it.';
+        } else {
+          statusEl.textContent = `Need ${UPGRADE_COST} Fish to upgrade.`;
+        }
+      } else if (tool === 'path') {
+        if (v === 0 && gold >= PATH_COST) {
+          const touchesPath = neighbors(r, c).some(([nr, nc]) => [1, 2, 4].includes(grid[nr][nc]));
+          if (touchesPath) {
+            grid[r][c] = 1;
+            gold -= PATH_COST;
+            statusEl.textContent = 'Ice path extended.';
+          } else {
+            statusEl.textContent = 'Place Ice Path next to an existing path, spawn, or Keep.';
+          }
+        } else if (gold < PATH_COST) {
+          statusEl.textContent = `Need ${PATH_COST} Fish for Ice Path.`;
+        }
+      } else if (tool === 'tower') {
+        if ((v === 0 || v === 1) && !(r === MID && c === 1) && gold >= TOWER_COST) {
+          grid[r][c] = 3;
+          towerData[key] = { cd: 0, level: 1, dmg: 24, range: TILE * 3.6, rate: 0.42 };
+          gold -= TOWER_COST;
+          statusEl.textContent = 'Penguin Tower deployed! Tap Upgrade to power it up.';
+        } else if (gold < TOWER_COST) {
+          statusEl.textContent = `Need ${TOWER_COST} Fish for a Penguin Tower.`;
+        } else {
+          statusEl.textContent = 'Cannot place a tower on Spawn or the Keep.';
+        }
       }
       updateHud();
     });
@@ -223,11 +361,27 @@
       hpEl.textContent = hp;
       goldEl.textContent = gold;
       waveEl.textContent = wave;
+      scoreEl.textContent = score;
       if (hp <= 0) {
         restartBtn.style.display = '';
         startWaveBtn.style.display = 'none';
-        statusEl.textContent = `Keep fell on Wave ${wave}. Tap Restart to try again.`;
+        statusEl.textContent = `Keep fell on Wave ${wave}. Final score: ${score}.`;
       }
+    }
+
+    function drawExtrudedTile(r, c, topColor, sideColor, lift = 6) {
+      const x = c * TILE + 2;
+      const y = r * TILE + 2;
+      const w = TILE - 4;
+      const h = TILE - 4;
+
+      // 3D extruded front wall
+      ctx.fillStyle = sideColor;
+      ctx.fillRect(x, y + h - lift, w, lift + 3);
+
+      // Top face
+      ctx.fillStyle = topColor;
+      ctx.fillRect(x, y - 2, w, h - 2);
     }
 
     let last = performance.now();
@@ -246,12 +400,12 @@
                 idx: 0,
                 x: path[0].c * TILE + TILE / 2,
                 y: path[0].r * TILE + TILE / 2,
-                hp: 20 + wave * 8,
-                maxHp: 20 + wave * 8,
-                speed: 55 + wave * 4
+                hp: 26 + wave * 9,
+                maxHp: 26 + wave * 9,
+                speed: 52 + wave * 3.5
               });
               spawning--;
-              spawnTimer = 0.85;
+              spawnTimer = 0.8;
             }
           }
         }
@@ -281,14 +435,15 @@
           for (let c = 0; c < COLS; c++) {
             if (grid[r][c] !== 3) continue;
             const key = `${r},${c}`;
+            const t = towerData[key] || { cd: 0, level: 1, dmg: 24, range: TILE * 3.6, rate: 0.42 };
             const tx = c * TILE + TILE / 2;
             const ty = r * TILE + TILE / 2;
-            towerCooldowns[key] = (towerCooldowns[key] || 0) - dt;
-            if (towerCooldowns[key] <= 0) {
-              const target = enemies.find((en) => en.hp > 0 && Math.hypot(en.x - tx, en.y - ty) <= TILE * 2.7);
+            t.cd -= dt;
+            if (t.cd <= 0) {
+              const target = enemies.find((en) => en.hp > 0 && Math.hypot(en.x - tx, en.y - ty) <= t.range);
               if (target) {
-                shots.push({ x: tx, y: ty, target, speed: 360 });
-                towerCooldowns[key] = 0.65;
+                shots.push({ x: tx, y: ty, target, speed: 440, dmg: t.dmg });
+                t.cd = t.rate;
               }
             }
           }
@@ -303,12 +458,13 @@
           }
           const dx = s.target.x - s.x, dy = s.target.y - s.y;
           const dist = Math.hypot(dx, dy);
-          if (dist < 10) {
-            s.target.hp -= 14;
+          if (dist < 12) {
+            s.target.hp -= s.dmg;
             shots.splice(i, 1);
             if (s.target.hp <= 0) {
               enemies.splice(idx, 1);
-              gold += 2;
+              gold += 3;
+              score += 10;
               updateHud();
             }
           } else {
@@ -319,36 +475,84 @@
       }
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Draw 3D-shaded tiles
       for (let r = 0; r < ROWS; r++) {
         for (let c = 0; c < COLS; c++) {
           const v = grid[r][c];
-          ctx.fillStyle = v === 1 ? '#e2e8f0' : v === 2 ? '#ef4444' : v === 4 ? '#f59e0b' : '#1d4ed8';
-          ctx.fillRect(c * TILE + 1, r * TILE + 1, TILE - 2, TILE - 2);
-          if (v === 3) {
+          if (v === 1) {
+            drawExtrudedTile(r, c, '#f1f5f9', '#94a3b8', 7);
+          } else if (v === 2) {
+            drawExtrudedTile(r, c, '#ef4444', '#7f1d1d', 12);
             const cx = c * TILE + TILE / 2, cy = r * TILE + TILE / 2;
+            ctx.fillStyle = '#fca5a5';
+            ctx.fillRect(cx - 12, cy - 18, 24, 16);
+          } else if (v === 4) {
+            drawExtrudedTile(r, c, '#fb923c', '#9a3412', 9);
+          } else {
+            drawExtrudedTile(r, c, '#2563eb', '#1e3a8a', 4);
+          }
+
+          if (v === 3) {
+            const key = `${r},${c}`;
+            const t = towerData[key] || { level: 1, range: TILE * 3.6 };
+            const cx = c * TILE + TILE / 2, cy = r * TILE + TILE / 2;
+
+            // Pedestal
+            ctx.fillStyle = '#334155';
+            ctx.beginPath(); ctx.arc(cx, cy + 4, 21, 0, Math.PI * 2); ctx.fill();
+
+            // Penguin body
             ctx.fillStyle = '#0f172a';
-            ctx.beginPath(); ctx.arc(cx, cy, 17, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(cx, cy - 2, 17, 0, Math.PI * 2); ctx.fill();
             ctx.fillStyle = '#f8fafc';
-            ctx.beginPath(); ctx.ellipse(cx + 3, cy + 2, 9, 12, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(cx + 3, cy, 9, 12, 0, 0, Math.PI * 2); ctx.fill();
             ctx.fillStyle = '#fb923c';
-            ctx.fillRect(cx + 8, cy - 3, 9, 6);
+            ctx.fillRect(cx + 8, cy - 5, 9, 6);
+
+            // Level badge
+            ctx.fillStyle = '#facc15';
+            ctx.font = 'bold 11px system-ui, sans-serif';
+            ctx.fillText(`L${t.level}`, cx - 19, cy - 14);
           }
         }
       }
 
-      for (const en of enemies) {
-        ctx.fillStyle = '#a855f7';
-        ctx.beginPath(); ctx.arc(en.x, en.y, 11, 0, Math.PI * 2); ctx.fill();
-        const ratio = Math.max(0, en.hp / en.maxHp);
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(en.x - 12, en.y - 18, 24, 4);
-        ctx.fillStyle = '#4ade80';
-        ctx.fillRect(en.x - 12, en.y - 18, 24 * ratio, 4);
+      // Hover preview + range ring
+      if (hoverCell) {
+        const { r, c } = hoverCell;
+        const key = `${r},${c}`;
+        ctx.strokeStyle = tool === 'remove' ? '#fb7185' : '#38bdf8';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(c * TILE + 2, r * TILE + 2, TILE - 4, TILE - 4);
+
+        if (grid[r][c] === 3 || tool === 'tower') {
+          const range = grid[r][c] === 3 ? (towerData[key]?.range || TILE * 3.6) : TILE * 3.6;
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(c * TILE + TILE / 2, r * TILE + TILE / 2, range, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
 
+      // Enemies
+      for (const en of enemies) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+        ctx.beginPath(); ctx.ellipse(en.x, en.y + 8, 12, 6, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#a855f7';
+        ctx.beginPath(); ctx.arc(en.x, en.y, 12, 0, Math.PI * 2); ctx.fill();
+        const ratio = Math.max(0, en.hp / en.maxHp);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(en.x - 13, en.y - 20, 26, 5);
+        ctx.fillStyle = '#4ade80';
+        ctx.fillRect(en.x - 13, en.y - 20, 26 * ratio, 5);
+      }
+
+      // Shots
       ctx.fillStyle = '#fde047';
       for (const s of shots) {
-        ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(s.x, s.y, 4.5, 0, Math.PI * 2); ctx.fill();
       }
 
       requestAnimationFrame(loop);
